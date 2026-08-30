@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>فلاتر اليد التفاعلية</title>
+    <!-- MediaPipe Hands -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; }
+        body {
+            background: #0b0b0b;
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            overflow: hidden;
+            height: 100vh;
+            width: 100vw;
+            touch-action: none;
+        }
+        #container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            background: #000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        video {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1);
+            z-index: 0;
+        }
+        canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: block;
+            z-index: 1;
+            transform: scaleX(-1);
+            touch-action: none;
+        }
+        #ui-overlay {
+            position: absolute;
+            bottom: 20px;
+            left: 0;
+            width: 100%;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 10px 12px;
+            padding: 10px 16px 20px;
+            z-index: 10;
+            background: linear-gradient(0deg, rgba(0,0,0,0.7) 0%, transparent 100%);
+            pointer-events: none;
+        }
+        #ui-overlay > * {
+            pointer-events: auto;
+        }
+        .btn {
+            background: rgba(255,255,255,0.15);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            border: 1px solid rgba(255,255,255,0.25);
+            color: white;
+            padding: 8px 16px;
+            border-radius: 40px;
+            font-size: 14px;
+            font-weight: 500;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+            transition: all 0.2s;
+            min-width: 44px;
+            min-height: 44px;
+            cursor: pointer;
+            touch-action: manipulation;
+        }
+        .btn:active { transform: scale(0.92); background: rgba(255,255,255,0.3); }
+        .btn-group {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+        }
+        .color-picker-wrap {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            background: rgba(0,0,0,0.3);
+            backdrop-filter: blur(4px);
+            padding: 4px 12px 4px 6px;
+            border-radius: 40px;
+            border: 1px solid rgba(255,255,255,0.15);
+        }
+        .color-picker-wrap input[type="color"] {
+            width: 34px;
+            height: 34px;
+            border: 2px solid rgba(255,255,255,0.5);
+            border-radius: 40px;
+            background: none;
+            cursor: pointer;
+            padding: 0;
+        }
+        .range-wrap {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            background: rgba(0,0,0,0.3);
+            backdrop-filter: blur(4px);
+            padding: 4px 12px;
+            border-radius: 40px;
+            border: 1px solid rgba(255,255,255,0.15);
+        }
+        .range-wrap label {
+            color: #eee;
+            font-size: 13px;
+        }
+        .range-wrap input[type="range"] {
+            width: 60px;
+            height: 4px;
+            -webkit-appearance: none;
+            background: rgba(255,255,255,0.3);
+            border-radius: 4px;
+            outline: none;
+        }
+        .range-wrap input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 16px;
+            height: 16px;
+            border-radius: 20px;
+            background: #ffffff;
+            cursor: pointer;
+            box-shadow: 0 0 10px rgba(0,200,255,0.6);
+        }
+        #status-msg {
+            position: absolute;
+            top: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0,0,0,0.6);
+            backdrop-filter: blur(12px);
+            padding: 12px 28px;
+            border-radius: 60px;
+            color: #fff;
+            font-size: 16px;
+            z-index: 20;
+            border: 1px solid rgba(255,255,255,0.2);
+            text-align: center;
+            pointer-events: none;
+            white-space: nowrap;
+            box-shadow: 0 8px 30px rgba(0,0,0,0.5);
+        }
+        @media (max-width: 600px) {
+            .btn { padding: 6px 12px; font-size: 12px; min-height: 38px; }
+            .range-wrap input[type="range"] { width: 40px; }
+            .color-picker-wrap input[type="color"] { width: 28px; height: 28px; }
+            #status-msg { font-size: 13px; padding: 8px 18px; top: 16px; white-space: normal; }
+        }
+        /* hide scrollbar */
+        ::-webkit-scrollbar { display: none; }
+    </style>
+</head>
+<body>
+
+<div id="container">
+    <video id="video" playsinline></video>
+    <canvas id="canvas"></canvas>
+    <div id="status-msg">📷 اسمح بالوصول إلى الكاميرا لبدء التجربة</div>
+
+    <div id="ui-overlay">
+        <div class="btn-group">
+            <button class="btn" id="btnCamera">📷 تشغيل</button>
+            <button class="btn" id="btnStop">⏹ إيقاف</button>
+            <button class="btn" id="btnClear">🧹 مسح</button>
+            <button class="btn" id="btnFlip">🔄 قلب</button>
+            <button class="btn" id="btnFullscreen">⛶ ملء</button>
+        </div>
+        <div class="btn-group">
+            <div class="color-picker-wrap">
+                <input type="color" id="colorPicker" value="#00f0ff" />
+                <span style="color:#fff; font-size:13px;">لون</span>
+            </div>
+            <div class="range-wrap">
+                <label>✏️</label>
+                <input type="range" id="sizeRange" min="2" max="30" value="8" />
+            </div>
+            <div class="range-wrap">
+                <label>⚪</label>
+                <input type="range" id="ballSizeRange" min="10" max="100" value="50" />
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    (function() {
+        // ---- عناصر DOM ----
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const statusMsg = document.getElementById('status-msg');
+
+        // أزرار
+        const btnCamera = document.getElementById('btnCamera');
+        const btnStop = document.getElementById('btnStop');
+        const btnClear = document.getElementById('btnClear');
+        const btnFlip = document.getElementById('btnFlip');
+        const btnFullscreen = document.getElementById('btnFullscreen');
+        const colorPicker = document.getElementById('colorPicker');
+        const sizeRange = document.getElementById('sizeRange');
+        const ballSizeRange = document.getElementById('ballSizeRange');
+
+        // ---- متغيرات الحالة ----
+        let cameraActive = false;
+        let cameraStream = null;
+        let flipHoriz = true;       // مرآة
+        let drawColor = '#00f0ff';
+        let brushSize = 8;
+        let ballSize = 50;
+
+        // ---- بيانات التتبع ----
+        let landmarks = null;       // آخر لاندمارك من MediaPipe
+        let handPresence = false;
+        let fingerTips = [];        // 4,8,12,16,20 (إبهام، سبابة، وسط، بنصر، خنصر)
+        let fingerUp = [false, false, false, false, false]; // 0 إبهام .. 4 خنصر
+        let handClosed = false;
+        let handOpen = false;
+        let indexTip = null;        // {x,y} للإصبع السبابة (الرسم)
+        let indexMCP = null;        // مفصل السبابة القريب
+        let middleTip = null;       // الإصبع الأوسط
+        let wrist = null;
+
+        // ---- الرسم ----
+        let drawPoints = [];        // نقاط الرسم
+        const MAX_DRAW_POINTS = 1200;
+
+        // ---- كرة تفاعلية ----
+        let ballX = 0.5, ballY = 0.5; // نسبة من العرض/الارتفاع
+        let ballRadius = 50;
+        let ballParticles = [];
+        const PARTICLE_COUNT = 40;
+
+        // ---- مؤقتات ----
+        let animationFrame = null;
+        let lastTimestamp = 0;
+
+        // ---- تهيئة Canvas ----
+        function resizeCanvas() {
+            const rect = container.getBoundingClientRect();
+            canvas.width = rect.width;
+            canvas.height = rect.height;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // ---- MediaPipe Hands ----
+        const hands = new Hands({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+        });
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 0,
+            minDetectionConfidence: 0.7,
+            minTrackingConfidence: 0.6
+        });
+
+        hands.onResults((results) => {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const lm = results.multiHandLandmarks[0];
+                landmarks = lm;
+                handPresence = true;
+                processLandmarks(lm);
+            } else {
+                handPresence = false;
+                landmarks = null;
+                // إعادة ضبط المؤشرات
+                indexTip = null;
+                middleTip = null;
+                wrist = null;
+                fingerUp = [false, false, false, false, false];
+                handClosed = false;
+                handOpen = false;
+            }
+        });
+
+        // ---- معالجة اللاندمارك ----
+        function processLandmarks(lm) {
+            // استخراج النقاط المهمة (إحداثيات طبيعية 0-1)
+            const w = canvas.width;
+            const h = canvas.height;
+
+            // رسغ
+            wrist = { x: lm[0].x * w, y: lm[0].y * h };
+
+            // أطراف الأصابع: 4 إبهام, 8 سبابة, 12 وسط, 16 بنصر, 20 خنصر
+            const tipIds = [4, 8, 12, 16, 20];
+            const dipIds = [3, 6, 10, 14, 18]; // للتحقق من الرفع (مقارنة)
+            fingerTips = tipIds.map(id => ({ x: lm[id].x * w, y: lm[id].y * h }));
+
+            // تحديد الأصابع المرفوعة (طريقة بسيطة: مقارنة طرف الإصبع مع المفصل الأقرب)
+            fingerUp = tipIds.map((tipId, idx) => {
+                const tip = lm[tipId];
+                const dip = lm[dipIds[idx]];
+                // للإبهام نستخدم الإحداثي x (لأن الحركة أفقية)
+                if (idx === 0) {
+                    return tip.x < dip.x - 0.02; // إبهام مرفوع
+                } else {
+                    return tip.y < dip.y - 0.02; // للأصابع الأخرى
+                }
+            });
+
+            // إصبع السبابة للرسم
+            indexTip = { x: lm[8].x * w, y: lm[8].y * h };
+            indexMCP = { x: lm[5].x * w, y: lm[5].y * h };
+            middleTip = { x: lm[12].x * w, y: lm[12].y * h };
+
+            // حالة اليد: مفتوحة (جميع الأصابع مرفوعة) أو مغلقة (جميعها منخفضة)
+            const upCount = fingerUp.filter(v => v).length;
+            handOpen = (upCount === 5);
+            handClosed = (upCount === 0);
+
+            // تحديث حجم الكرة بناءً على المسافة بين السبابة والوسطى (تأثير إضافي)
+            if (indexTip && middleTip) {
+                const dx = indexTip.x - middleTip.x;
+                const dy = indexTip.y - middleTip.y;
+                const dist = Math.sqrt(dx*dx + dy*dy);
+                // نستخدمها لتأثير إضافي على الكرة (اختياري)
+            }
+
+            // تحديث الكرة: تتبع الرسغ أو اليد
+            if (wrist) {
+                ballX = wrist.x / w;
+                ballY = wrist.y / h;
+            } else if (indexTip) {
+                ballX = indexTip.x / w;
+                ballY = indexTip.y / h;
+            }
+
+            // الرسم: إذا كان السبابة مرفوعة
+            if (indexTip && fingerUp[1]) {
+                // إضافة نقطة الرسم
+                const pt = { x: indexTip.x, y: indexTip.y, color: drawColor, size: brushSize };
+                drawPoints.push(pt);
+                if (drawPoints.length > MAX_DRAW_POINTS) {
+                    drawPoints.splice(0, 10);
+                }
+            } else {
+                // إذا لم يكن السبابة مرفوعة، نتوقف عن الرسم (نترك النقاط)
+                // لكن يمكن إضافة سلوك آخر
+            }
+
+            // توليد جسيمات للكرة
+            updateBallParticles();
+        }
+
+        // ---- جسيمات الكرة ----
+        function updateBallParticles() {
+            const cx = ballX * canvas.width;
+            const cy = ballY * canvas.height;
+            const rad = ballRadius;
+
+            // إعادة توليد الجسيمات إذا تغير الحجم أو الموقع
+            while (ballParticles.length < PARTICLE_COUNT) {
+                const angle = Math.random() * Math.PI * 2;
+                const r = Math.random() * rad;
+                ballParticles.push({
+                    dx: Math.cos(angle) * r,
+                    dy: Math.sin(angle) * r,
+                    size: 2 + Math.random() * 6,
+                    speed: 0.5 + Math.random() * 1.5,
+                    phase: Math.random() * 100
+                });
+            }
+            // تحديث مواقع الجسيمات بحركة دائرية
+            ballParticles.forEach(p => {
+                // دوران بسيط حول المركز
+                const angle = Math.atan2(p.dy, p.dx) + 0.02 * p.speed;
+                const dist = Math.sqrt(p.dx*p.dx + p.dy*p.dy);
+                p.dx = Math.cos(angle) * dist;
+                p.dy = Math.sin(angle) * dist;
+                // اهتزاز بسيط
+                p.dx += (Math.random() - 0.5) * 0.3;
+                p.dy += (Math.random() - 0.5) * 0.3;
+                // حد أقصى
+                const maxR = ballRadius * 0.9;
+                const curR = Math.sqrt(p.dx*p.dx + p.dy*p.dy);
+                if (curR > maxR) {
+                    p.dx = (p.dx / curR) * maxR;
+                    p.dy = (p.dy / curR) * maxR;
+                }
+            });
+        }
+
+        // ---- دورة الرسم ----
+        function drawLoop() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 1. رسم الخطوط (نقاط الرسم)
+            if (drawPoints.length > 1) {
+                for (let i = 0; i < drawPoints.length - 1; i++) {
+                    const p1 = drawPoints[i];
+                    const p2 = drawPoints[i+1];
+                    if (!p1 || !p2) continue;
+                    ctx.beginPath();
+                    ctx.moveTo(p1.x, p1.y);
+                    ctx.lineTo(p2.x, p2.y);
+                    ctx.strokeStyle = p1.color || drawColor;
+                    ctx.lineWidth = (p1.size || brushSize) * 1.2;
+                    ctx.shadowColor = p1.color || drawColor;
+                    ctx.shadowBlur = 20;
+                    ctx.lineCap = 'round';
+                    ctx.lineJoin = 'round';
+                    ctx.stroke();
+                }
+                // إعادة تعيين الظل
+                ctx.shadowBlur = 0;
+            }
+
+            // 2. رسم الكرة التفاعلية (إذا كانت اليد مفتوحة)
+            if (handOpen && wrist) {
+                const cx = ballX * canvas.width;
+                const cy = ballY * canvas.height;
+                const rad = ballRadius;
+
+                // توهج الكرة
+                const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad * 1.6);
+                grad.addColorStop(0, drawColor + '80');
+                grad.addColorStop(0.5, drawColor + '40');
+                grad.addColorStop(1, 'transparent');
+                ctx.fillStyle = grad;
+                ctx.beginPath();
+                ctx.arc(cx, cy, rad * 1.6, 0, Math.PI * 2);
+                ctx.fill();
+
+                // الكرة الرئيسية مع تأثير الجسيمات
+                ctx.shadowColor = drawColor;
+                ctx.shadowBlur = 40;
+                ctx.fillStyle = drawColor + '99';
+                ctx.beginPath();
+                ctx.arc(cx, cy, rad * 0.9, 0, Math.PI * 2);
+                ctx.fill();
+
+                // جسيمات داخلية
+                ballParticles.forEach(p => {
+                    const px = cx + p.dx;
+                    const py = cy + p.dy;
+                    ctx.shadowBlur = 15;
+                    ctx.shadowColor = '#ffffff';
+                    ctx.fillStyle = '#ffffffdd';
+                    ctx.beginPath();
+                    ctx.arc(px, py, p.size * 0.6, 0, Math.PI * 2);
+                    ctx.fill();
+                });
+                ctx.shadowBlur = 0;
+
+                // تأثير قبضة اليد (إذا كانت مغلقة)
+                if (handClosed) {
+                    // موجة ضوئية
+                    ctx.shadowBlur = 60;
+                    ctx.shadowColor = '#ffaa00';
+                    ctx.strokeStyle = '#ffaa0066';
+                    ctx.lineWidth = 6;
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, rad * 1.4, 0, Math.PI * 2);
+                    ctx.stroke();
+                    ctx.shadowBlur = 0;
+                }
+            }
+
+            // 3. رسم إطار حول اليد والأصابع (خطوط تتبع)
+            if (landmarks) {
+                // رسم وصلات بسيطة
+                const connections = [
+                    [0,1],[1,2],[2,3],[3,4],
+                    [0,5],[5,6],[6,7],[7,8],
+                    [5,9],[9,10],[10,11],[11,12],
+                    [9,13],[13,14],[14,15],[15,16],
+                    [13,17],[17,18],[18,19],[19,20],
+                    [0,17]
+                ];
+                const w = canvas.width;
+                const h = canvas.height;
+                ctx.strokeStyle = '#00ffcc';
+                ctx.lineWidth = 1.5;
+                ctx.shadowBlur = 8;
+                ctx.shadowColor = '#00ffcc';
+                connections.forEach(([i,j]) => {
+                    const p1 = landmarks[i];
+                    const p2 = landmarks[j];
+                    if (p1 && p2) {
+                        ctx.beginPath();
+                        ctx.moveTo(p1.x * w, p1.y * h);
+                        ctx.lineTo(p2.x * w, p2.y * h);
+                        ctx.stroke();
+                    }
+                });
+                // نقاط الأصابع
+                fingerTips.forEach((pt, idx) => {
+                    if (!pt) return;
+                    ctx.fillStyle = fingerUp[idx] ? '#ffdd44' : '#44aaff';
+                    ctx.shadowBlur = 15;
+                    ctx.shadowColor = '#ffffff';
+                    ctx.beginPath();
+                    ctx.arc(pt.x, pt.y, 6, 0, Math.PI * 2);
+                    ctx.fill();
+                });
+                ctx.shadowBlur = 0;
+            }
+
+            animationFrame = requestAnimationFrame(drawLoop);
+        }
+
+        // ---- تشغيل الكاميرا ----
+        async function startCamera() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
+                });
+                cameraStream = stream;
+                video.srcObject = stream;
+                await video.play();
+                cameraActive = true;
+                statusMsg.textContent = '✅ الكاميرا تعمل - حرك يدك';
+                // بدء MediaPipe
+                const camera = new Camera(video, {
+                    onFrame: async () => {
+                        await hands.send({ image: video });
+                    },
+                    width: 640,
+                    height: 480
+                });
+                camera.start();
+                // بدء حلقة الرسم
+                if (animationFrame) cancelAnimationFrame(animationFrame);
+                drawLoop();
+            } catch (err) {
+                statusMsg.textContent = '❌ تعذر الوصول للكاميرا: ' + err.message;
+                console.error(err);
+            }
+        }
+
+        // ---- إيقاف الكاميرا ----
+        function stopCamera() {
+            if (cameraStream) {
+                cameraStream.getTracks().forEach(track => track.stop());
+                cameraStream = null;
+            }
+            video.srcObject = null;
+            cameraActive = false;
+            statusMsg.textContent = '⏹ الكاميرا متوقفة';
+            // إعادة ضبط الرسم
+            drawPoints = [];
+            ballParticles = [];
+            handPresence = false;
+            landmarks = null;
+            if (animationFrame) cancelAnimationFrame(animationFrame);
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+
+        // ---- مستمعات الأزرار ----
+        btnCamera.addEventListener('click', startCamera);
+        btnStop.addEventListener('click', stopCamera);
+        btnClear.addEventListener('click', () => {
+            drawPoints = [];
+            ballParticles = [];
+        });
+        btnFlip.addEventListener('click', () => {
+            flipHoriz = !flipHoriz;
+            video.style.transform = flipHoriz ? 'scaleX(-1)' : 'scaleX(1)';
+            canvas.style.transform = flipHoriz ? 'scaleX(-1)' : 'scaleX(1)';
+        });
+        btnFullscreen.addEventListener('click', () => {
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen?.();
+            } else {
+                document.exitFullscreen?.();
+            }
+        });
+
+        // تحديثات الألوان والحجم
+        colorPicker.addEventListener('input', (e) => {
+            drawColor = e.target.value;
+        });
+        sizeRange.addEventListener('input', (e) => {
+            brushSize = parseFloat(e.target.value);
+        });
+        ballSizeRange.addEventListener('input', (e) => {
+            ballRadius = parseFloat(e.target.value);
+            // تحديث الجسيمات
+            updateBallParticles();
+        });
+
+        // ---- معاينة أولية ----
+        resizeCanvas();
+        // رسم رسالة أولية
+        ctx.fillStyle = '#ffffff30';
+        ctx.font = '24px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('👋 اضغط "تشغيل"', canvas.width/2, canvas.height/2);
+
+        // تنبيه عند بدء التشغيل
+        console.log('🔮 فلاتر اليد التفاعلية - جاهزة');
+    })();
+</script>
+</body>
+</html>
